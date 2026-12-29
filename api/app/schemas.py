@@ -1,4 +1,4 @@
-from pydantic import AwareDatetime, BaseModel, Field, model_validator, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 class Club(BaseModel):
@@ -22,8 +22,8 @@ class EventBase(BaseModel):
     description: str = Field(default="", max_length=5000)
     club_id: int = Field(examples=[1])
     room_id: int = Field(examples=[1])
-    starts_at: AwareDatetime = Field(examples=["2026-11-27T18:00:00+07:00"])
-    ends_at: AwareDatetime = Field(examples=["2026-11-27T20:00:00+07:00"])
+    starts_at: AwareDatetime = Field(examples=["2027-02-15T18:00:00+07:00"])
+    ends_at: AwareDatetime = Field(examples=["2027-02-15T20:00:00+07:00"])
     capacity: int = Field(gt=0, le=1000, examples=[30])
 
 
@@ -48,7 +48,12 @@ class EventUpdate(BaseModel):
 
 
 class EventRead(EventBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
+    free_seats: int = Field(
+        examples=[38], description="Свободные места (лимит минус активные записи)"
+    )
 
 
 class EventPage(BaseModel):
@@ -56,6 +61,20 @@ class EventPage(BaseModel):
     total: int
     page: int
     size: int
+
+
+class RegistrationCreate(BaseModel):
+    user_id: int = Field(examples=[4])
+
+
+class RegistrationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    user_id: int
+    status: str
+    created_at: AwareDatetime
 
 
 class ErrorResponse(BaseModel):

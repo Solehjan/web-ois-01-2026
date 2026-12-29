@@ -1,21 +1,22 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import Club, Event, Registration, Room, User
+from app.models import Club, Event, Registration, Room, Tag, User
 
 TOMSK = timezone(timedelta(hours=7))
+TODAY = datetime.now(TOMSK).date()
 
 
-def nov(day: int, hour: int, minute: int = 0) -> datetime:
-    return datetime(2026, 11, day, hour, minute, tzinfo=TOMSK)
+def in_days(days: int, hour: int, minute: int = 0) -> datetime:
+    return datetime.combine(TODAY + timedelta(days=days), time(hour, minute), TOMSK)
 
 
 def main() -> None:
     with SessionLocal() as session:
         if session.scalar(select(User.id).limit(1)) is not None:
-            print("В базе уже есть данные — ничего не загружаю. Начать с нуля: make db-reset")
+            print("В базе уже есть данные — ничего не загружаю.")
             return
 
         admin = User(email="admin@web-ois.local", full_name="Администратор Системы", password_hash="-", role="admin")
@@ -37,30 +38,40 @@ def main() -> None:
         cowork = Room(name="Коворкинг", building="Научная библиотека", capacity=25)
         session.add_all([r214, r101, cowork])
 
+        tag_lecture = Tag(name="лекция")
+        tag_it = Tag(name="IT")
+        tag_tournament = Tag(name="турнир")
+        tag_cinema = Tag(name="кино")
+        session.add_all([tag_lecture, tag_it, tag_tournament, tag_cinema])
+
         yandex = Event(
             club=it_club, room=r214, author=irina, title="Как устроен поиск Яндекса",
             description="Лекция выпускника о поисковых системах",
-            starts_at=nov(20, 18), ends_at=nov(20, 20), capacity=40, status="published",
+            starts_at=in_days(5, 18), ends_at=in_days(5, 20), capacity=40, status="published",
+            tags=[tag_lecture, tag_it],
         )
         tournament = Event(
             club=chess, room=r101, author=gleb, title="Турнир по шахматам",
             description="Блиц, контроль 5+3",
-            starts_at=nov(22, 12), ends_at=nov(22, 16), capacity=64, status="published",
+            starts_at=in_days(7, 12), ends_at=in_days(7, 16), capacity=64, status="published",
+            tags=[tag_tournament],
         )
         git = Event(
             club=it_club, room=cowork, author=irina, title="Мастер-класс: Git без боли",
             description="Ветки, слияния и как не потерять работу",
-            starts_at=nov(24, 17), ends_at=nov(24, 19), capacity=2, status="published",
+            starts_at=in_days(9, 17), ends_at=in_days(9, 19), capacity=2, status="published",
+            tags=[tag_it],
         )
         stalker = Event(
             club=cinema, room=r214, author=irina, title="Кино: «Сталкер»",
             description="Показ и обсуждение",
-            starts_at=nov(27, 18), ends_at=nov(27, 20, 45), capacity=40, status="pending",
+            starts_at=in_days(12, 18), ends_at=in_days(12, 20, 45), capacity=40, status="pending",
+            tags=[tag_cinema],
         )
         cancelled = Event(
             club=chess, room=r214, author=gleb, title="Разбор партий чемпионата",
             description="Отменено: лектор заболел",
-            starts_at=nov(20, 18, 30), ends_at=nov(20, 19, 30), capacity=30, status="cancelled",
+            starts_at=in_days(5, 18, 30), ends_at=in_days(5, 19, 30), capacity=30, status="cancelled",
         )
         session.add_all([yandex, tournament, git, stalker, cancelled])
 
@@ -72,7 +83,7 @@ def main() -> None:
         ])
 
         session.commit()
-        print("Демо-данные загружены: 7 пользователей, 3 клуба, 3 аудитории, 5 мероприятий, 4 записи")
+        print("Демо-данные загружены: 7 пользователей, 3 клуба, 3 аудитории, 4 тега, 5 мероприятий, 4 записи")
 
 
 if __name__ == "__main__":
