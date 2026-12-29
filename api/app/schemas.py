@@ -1,4 +1,4 @@
-from pydantic import AwareDatetime, BaseModel, EmailStr, Field, model_validator, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class Club(BaseModel):
@@ -22,8 +22,8 @@ class EventBase(BaseModel):
     description: str = Field(default="", max_length=5000)
     club_id: int = Field(examples=[1])
     room_id: int = Field(examples=[1])
-    starts_at: AwareDatetime = Field(examples=["2026-11-27T18:00:00+07:00"])
-    ends_at: AwareDatetime = Field(examples=["2026-11-27T20:00:00+07:00"])
+    starts_at: AwareDatetime = Field(examples=["2027-02-15T18:00:00+07:00"])
+    ends_at: AwareDatetime = Field(examples=["2027-02-15T20:00:00+07:00"])
     capacity: int = Field(gt=0, le=1000, examples=[30])
 
 
@@ -48,6 +48,8 @@ class EventUpdate(BaseModel):
 
 
 class EventRead(EventBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
 
 
@@ -61,6 +63,7 @@ class EventPage(BaseModel):
 class ErrorResponse(BaseModel):
     detail: str = Field(examples=["Мероприятие не найдено"])
 
+
 class RegistrationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -71,11 +74,19 @@ class RegistrationRead(BaseModel):
     created_at: AwareDatetime
 
 
+class MyRegistration(BaseModel):
+    event_id: int
+    title: str
+    starts_at: AwareDatetime
+    room: Room
+
+
 class Participant(BaseModel):
     user_id: int
     full_name: str
     email: str
     created_at: AwareDatetime
+
 
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -85,11 +96,22 @@ class UserRead(BaseModel):
     full_name: str
     role: str
 
+
 class RegisterRequest(BaseModel):
     email: EmailStr = Field(examples=["new.student@tsu.ru"])
     full_name: str = Field(min_length=2, max_length=200, examples=["Иванов Иван"])
     password: str = Field(min_length=15, max_length=128, examples=["correct password"])
 
+
 class LoginRequest(BaseModel):
-    email: str = Field(examples=["new.student@tsu.ru"])
-    password: str = Field(examples=["correct password"])
+    email: str = Field(examples=["anna@web-ois.local"])
+    password: str = Field(examples=["webois-demo"])
+
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str = Field(examples=["webois-demo"])
+    new_password: str = Field(
+        min_length=15,
+        max_length=128,
+        examples=["new-very-strong-password-2026"],
+    )
