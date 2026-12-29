@@ -1,5 +1,12 @@
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
+class Club(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    slug: str
+    description: str
 
 class Club(BaseModel):
     model_config = ConfigDict(from_attributes=True)
