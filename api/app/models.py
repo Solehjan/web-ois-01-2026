@@ -143,6 +143,7 @@ class Registration(Base):
 
 class AuthSession(Base):
     __tablename__ = "sessions"
+    
 
     id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
     token_hash: Mapped[str] = mapped_column(unique=True)

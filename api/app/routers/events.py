@@ -1,6 +1,8 @@
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated
 
+from app.live import notify_seats
+
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -146,6 +148,12 @@ def create_event(payload: EventCreate, user: CurrentUser, session: SessionDep):
     responses={**NOT_FOUND, **CONFLICT, **FORBIDDEN},
     summary="Изменить мероприятие",
 )
+@router.patch(
+    "/{event_id}",
+    response_model=EventRead,
+    responses={**NOT_FOUND, **CONFLICT, **FORBIDDEN},
+    summary="Изменить мероприятие",
+)
 def update_event(event_id: int, payload: EventUpdate, user: CurrentUser, session: SessionDep):
     event = get_event_or_404(session, event_id)
     ensure_can_manage(user, event.club)
@@ -159,8 +167,10 @@ def update_event(event_id: int, payload: EventUpdate, user: CurrentUser, session
     check_business_rules(session, checked, event_id=event_id)
     for name, value in checked.items():
         setattr(event, name, value)
+    notify_seats(session, event_id)
     commit_or_409(session)
     return load_for_read(session, event_id)
+
 
 
 @router.delete(

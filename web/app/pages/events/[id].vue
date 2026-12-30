@@ -16,6 +16,8 @@ if (error.value) {
   })
 }
 
+const liveStatus = useEventStatus(() => event.value!)
+
 const STATUS: Record<string, string> = {
   pending: 'На модерации',
   rejected: 'Отклонено',
@@ -23,11 +25,11 @@ const STATUS: Record<string, string> = {
 }
 
 const when = computed(() =>
-    event.value ? `${formatDate(event.value.starts_at)}, ${formatTimeRange(event.value.starts_at, event.value.ends_at)}` : '',
+  event.value ? `${formatDate(event.value.starts_at)}, ${formatTimeRange(event.value.starts_at, event.value.ends_at)}` : '',
 )
 
 const description = computed(() =>
-    event.value ? `${when.value}, ${event.value.room.name}. ${event.value.description}` : '',
+  event.value ? `${when.value}, ${event.value.room.name}. ${event.value.description}` : '',
 )
 
 useSeoMeta({
@@ -51,6 +53,7 @@ useSeoMeta({
     <NuxtLink to="/" class="back">← Вся афиша</NuxtLink>
     <p class="card__club">{{ event.club?.name }}</p>
     <h1>{{ event.title }}</h1>
+    <p v-if="STATUS[liveStatus]" class="badge">{{ STATUS[liveStatus] }}</p>
 
     <dl class="facts">
       <dt>Когда</dt>
@@ -61,8 +64,12 @@ useSeoMeta({
       <dd><SeatsLabel :event="event" show-capacity /></dd>
     </dl>
 
+    <ClientOnly>
+      <EventViewers :event-id="event.id" />
+    </ClientOnly>
+
     <p class="event__description">{{ event.description }}</p>
 
-    <RegisterButton v-if="event.status === 'published'" :event="event" @changed="refresh()" />
+    <RegisterButton v-if="liveStatus === 'published'" :event="event" @changed="refresh()" />
   </article>
 </template>
