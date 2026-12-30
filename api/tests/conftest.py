@@ -8,6 +8,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
+from app.models import Club, Event, Registration, Room, User
+
 from app.db import engine, get_session
 from app.main import app
 from app.security import hash_password
@@ -99,5 +101,16 @@ def make_event(session, world):
         session.add(event)
         session.flush()
         return event
+
+    return make
+
+
+@pytest.fixture
+def make_registration(session):
+    def make(event: Event, user: User, status: str = "active") -> Registration:
+        reg = Registration(event=event, user=user, status=status)
+        session.add(reg)
+        session.flush()
+        return reg
 
     return make

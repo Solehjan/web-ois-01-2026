@@ -8,7 +8,12 @@ from app.main import app
 from app.models import Club, Event, Room, User
 from tests.conftest import PASSWORD, PASSWORD_HASH, in_days
 
+import pytest
+import threading
+
 STUDENTS = 8
+
+@pytest.mark.slow
 
 def test_last_seat_goes_to_exactly_one():
     with SessionLocal() as db:

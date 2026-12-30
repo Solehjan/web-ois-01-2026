@@ -12,6 +12,24 @@ request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
 _STANDARD = set(vars(logging.makeLogRecord({}))) | {"message", "asctime", "request_id"}
 
+_BASE_RECORD_FACTORY = logging.getLogRecordFactory()
+_FACTORY_INSTALLED = False
+
+
+def _install_record_factory() -> None:
+    global _FACTORY_INSTALLED
+    if _FACTORY_INSTALLED:
+        return
+
+    def record_factory(*args, **kwargs):
+        record = _BASE_RECORD_FACTORY(*args, **kwargs)
+        if not hasattr(record, "request_id"):
+            record.request_id = request_id_var.get()
+        return record
+
+    logging.setLogRecordFactory(record_factory)
+    _FACTORY_INSTALLED = True
+
 
 class RequestIdFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
@@ -25,7 +43,7 @@ class JsonFormatter(logging.Formatter):
             "time": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
             "level": record.levelname,
             "logger": record.name,
-            "request_id": record.request_id,
+            "request_id": getattr(record, "request_id", request_id_var.get()),
             "message": record.getMessage(),
         }
         data |= {key: value for key, value in vars(record).items() if key not in _STANDARD}
@@ -35,6 +53,8 @@ class JsonFormatter(logging.Formatter):
 
 
 def setup_logging(settings: Settings) -> None:
+    _install_record_factory()
+
     handler = logging.StreamHandler(sys.stdout)
     handler.addFilter(RequestIdFilter())
     if settings.log_format == "json":
@@ -88,5 +108,18 @@ class RequestLogMiddleware:
 
         try:
             await self.app(scope, receive, send_with_id)
+        except Exception:
+            access_log.exception(
+                "Необработанная ошибка: %s %s",
+                scope["method"],
+                scope["path"],
+                extra={
+                    "method": scope["method"],
+                    "path": scope["path"],
+                    "status": 500,
+                    "duration_ms": round((perf_counter() - started) * 1000, 1),
+                },
+            )
+            raise
         finally:
             request_id_var.reset(token)
