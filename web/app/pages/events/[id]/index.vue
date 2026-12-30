@@ -3,6 +3,7 @@ import type { EventItem } from '~/types/api'
 
 const route = useRoute()
 const config = useRuntimeConfig()
+const user = useUser()
 
 const { data: event, error, refresh } = await useFetch<EventItem>(() => `/api/events/${route.params.id}`)
 
@@ -16,6 +17,14 @@ if (error.value) {
   })
 }
 
+const canManage = computed(() => (event.value ? canManageClub(user.value, event.value.club_id) : false))
+const participantsRef = ref<{ refresh: () => Promise<void> } | null>(null)
+
+async function onChanged() {
+  await refresh()
+  await participantsRef.value?.refresh()
+}
+
 const STATUS: Record<string, string> = {
   pending: 'На модерации',
   rejected: 'Отклонено',
@@ -23,11 +32,11 @@ const STATUS: Record<string, string> = {
 }
 
 const when = computed(() =>
-    event.value ? `${formatDate(event.value.starts_at)}, ${formatTimeRange(event.value.starts_at, event.value.ends_at)}` : '',
+  event.value ? `${formatDate(event.value.starts_at)}, ${formatTimeRange(event.value.starts_at, event.value.ends_at)}` : '',
 )
 
 const description = computed(() =>
-    event.value ? `${when.value}, ${event.value.room.name}. ${event.value.description}` : '',
+  event.value ? `${when.value}, ${event.value.room.name}. ${event.value.description}` : '',
 )
 
 useSeoMeta({
@@ -51,6 +60,7 @@ useSeoMeta({
     <NuxtLink to="/" class="back">← Вся афиша</NuxtLink>
     <p class="card__club">{{ event.club?.name }}</p>
     <h1>{{ event.title }}</h1>
+    <p v-if="STATUS[event.status]" class="badge">{{ STATUS[event.status] }}</p>
 
     <dl class="facts">
       <dt>Когда</dt>
@@ -65,6 +75,15 @@ useSeoMeta({
 
     <p class="event__description">{{ event.description }}</p>
 
-    <RegisterButton v-if="event.status === 'published'" :event="event" @changed="refresh()" />
+    <div class="event__actions">
+      <RegisterButton v-if="event.status === 'published'" :event="event" @changed="onChanged" />
+      <NuxtLink v-if="canManage" :to="`/events/${event.id}/edit`" class="button button--ghost">
+        Изменить
+      </NuxtLink>
+    </div>
+
+    <ClientOnly>
+      <ParticipantsList v-if="canManage" ref="participantsRef" :event-id="event.id" />
+    </ClientOnly>
   </article>
 </template>
