@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from app.domain_events import EventRescheduled, SeatsChanged
+from app.domain_events import EventCancelled, EventRescheduled, SeatsChanged
 from app.live import notify_seats
 
 if TYPE_CHECKING:
@@ -12,8 +12,34 @@ if TYPE_CHECKING:
 
 TOMSK = timezone(timedelta(hours=7))
 
+
 def publish_seats(event: SeatsChanged, uow: UnitOfWork) -> None:
     notify_seats(uow.session, event.event_id)
+
+
+def notify_organizers_when_sold_out(event: SeatsChanged, uow: UnitOfWork) -> None:
+    meeting = uow.events.get(event.event_id)
+    if meeting is None or meeting.status != "published":
+        return
+    if meeting.sold_out_notified_at is not None:
+        return
+    if uow.registrations.count_active(event.event_id) < meeting.capacity:
+        return
+    organizers = [u for u in meeting.club.organizers if u.is_active]
+    if not organizers:
+        return
+    meeting.sold_out_notified_at = datetime.now(timezone.utc)
+    for organizer in organizers:
+        uow.outbox.add(
+            kind="event_sold_out",
+            recipient=organizer.email,
+            subject=f"Мест не осталось: {meeting.title}",
+            body=(
+                f"{organizer.full_name}, на мероприятие «{meeting.title}» "
+                f"заняты все {meeting.capacity} мест."
+            ),
+        )
+
 
 def notify_participants_about_new_time(event: EventRescheduled, uow: UnitOfWork) -> None:
     meeting = uow.events.get(event.event_id)
@@ -30,7 +56,24 @@ def notify_participants_about_new_time(event: EventRescheduled, uow: UnitOfWork)
             ),
         )
 
+
+def notify_participants_about_cancellation(event: EventCancelled, uow: UnitOfWork) -> None:
+    meeting = uow.events.get(event.event_id)
+    start = meeting.starts_at.astimezone(TOMSK)
+    for _, user in uow.registrations.participants(event.event_id):
+        uow.outbox.add(
+            kind="event_cancelled",
+            recipient=user.email,
+            subject=f"Мероприятие отменено: {meeting.title}",
+            body=(
+                f"{user.full_name}, мероприятие «{meeting.title}» ({start:%d.%m %H:%M}) "
+                "было отменено организатором."
+            ),
+        )
+
+
 HANDLERS: dict[type, list[Callable[[Any, UnitOfWork], None]]] = {
-    SeatsChanged: [publish_seats],
-    EventRescheduled: [notify_participants_about_new_time]
+    SeatsChanged: [publish_seats, notify_organizers_when_sold_out],
+    EventRescheduled: [notify_participants_about_new_time],
+    EventCancelled: [notify_participants_about_cancellation],
 }

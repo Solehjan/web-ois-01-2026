@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import FastAPI
 from sqladmin import Admin, ModelView, action
@@ -11,7 +12,7 @@ from starlette.responses import RedirectResponse
 from wtforms import SelectField
 
 from app.db import SessionLocal, engine
-from app.models import AuthSession, Club, Event, Registration, Room, User, OutboxMessage
+from app.models import AuthSession, Club, Event, OutboxMessage, Registration, Room, User
 from app.security import SESSION_TTL, new_session_token, token_digest, verify_password
 from app.services.events import EventService
 from app.settings import settings
@@ -30,6 +31,14 @@ ROLES = [("student", "студент"), ("organizer", "организатор"),
 
 audit_log = logging.getLogger("sqladmin.audit")
 audit_log.setLevel(logging.INFO)
+
+
+def _ensure_tz(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=TOMSK) if dt.tzinfo is None else dt
+
+
+def _extract_id(value: Any) -> int:
+    return int(value.id) if hasattr(value, "id") else int(value)
 
 
 class AdminAuth(AuthenticationBackend):
@@ -76,7 +85,7 @@ class AdminAuth(AuthenticationBackend):
                 select(AuthSession).where(
                     AuthSession.token_hash == token_digest(token),
                     AuthSession.expires_at > datetime.now(timezone.utc),
-                    )
+                )
             ).first()
             return auth is not None and auth.user.is_active and auth.user.role == "admin"
 
@@ -89,7 +98,7 @@ class EventAdmin(ModelView, model=Event):
     column_searchable_list = [Event.title]
     column_sortable_list = [Event.id, Event.starts_at, Event.status]
     column_default_sort = [(Event.starts_at, False)]
-    form_excluded_columns = [Event.created_at]
+    form_excluded_columns = [Event.created_at, Event.sold_out_notified_at]
     form_overrides = {"status": SelectField}
     form_args = {
         "status": {"choices": STATUSES},
@@ -111,14 +120,39 @@ class EventAdmin(ModelView, model=Event):
 
     async def on_model_change(self, data: dict, model: Event, is_created: bool, request: Request) -> None:
         fields = {
-            "club_id": int(data["club"]),
-            "room_id": int(data["room"]),
-            "starts_at": data["starts_at"],
-            "ends_at": data["ends_at"],
-            "capacity": data["capacity"],
+            "club_id": _extract_id(data["club"]),
+            "room_id": _extract_id(data["room"]),
+            "starts_at": _ensure_tz(data["starts_at"]),
+            "ends_at": _ensure_tz(data["ends_at"]),
+            "capacity": int(data["capacity"]),
         }
         with SessionLocal() as session:
             EventService(UnitOfWork(session)).check_rules(fields, event_id=None if is_created else model.id)
+
+    async def update_model(self, request: Request, pk: str, data: dict) -> Event:
+        admin_id = get_current_user_id(request)
+        with SessionLocal() as session:
+            admin_user = session.get(User, int(admin_id)) if admin_id is not None else None
+            if admin_user is None:
+                raise ValueError("Не удалось определить администратора")
+            changes = {
+                "title": data["title"],
+                "description": data.get("description") or "",
+                "club_id": _extract_id(data["club"]),
+                "room_id": _extract_id(data["room"]),
+                "starts_at": _ensure_tz(data["starts_at"]),
+                "ends_at": _ensure_tz(data["ends_at"]),
+                "capacity": int(data["capacity"]),
+            }
+            extra_fields: dict[str, Any] = {}
+            for key in ("status", "reject_reason", "cover_url"):
+                if key in data:
+                    extra_fields[key] = data[key]
+            if data.get("author"):
+                extra_fields["created_by"] = _extract_id(data["author"])
+            return EventService(UnitOfWork(session)).update(
+                admin_user, int(pk), changes, extra_fields=extra_fields
+            )
 
     async def _set_status(self, request: Request, new_status: str) -> RedirectResponse:
         pks = [pk for pk in request.query_params.get("pks", "").split(",") if pk]
@@ -129,7 +163,9 @@ class EventAdmin(ModelView, model=Event):
                     event.status = new_status
                     audit_log.info(
                         "audit action=%s identity=event pk=%s user_id=%s",
-                        new_status, pk, get_current_user_id(request),
+                        new_status,
+                        pk,
+                        get_current_user_id(request),
                     )
             session.commit()
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
@@ -180,15 +216,23 @@ class RegistrationAdmin(ModelView, model=Registration):
     can_edit = False
     column_list = [Registration.id, Registration.event, Registration.user, Registration.status, Registration.created_at]
 
+
 class OutboxAdmin(ModelView, model=OutboxMessage):
     name = "Исходящее"
     name_plural = "Исходящие"
     icon = "fa-solid fa-envelope"
     can_create = False
     can_edit = False
-    column_list = [OutboxMessage.id, OutboxMessage.recipient, OutboxMessage.subject,
-                   OutboxMessage.attempts, OutboxMessage.sent_at, OutboxMessage.last_error]
+    column_list = [
+        OutboxMessage.id,
+        OutboxMessage.recipient,
+        OutboxMessage.subject,
+        OutboxMessage.attempts,
+        OutboxMessage.sent_at,
+        OutboxMessage.last_error,
+    ]
     column_default_sort = [(OutboxMessage.id, True)]
+
 
 def setup_admin(app: FastAPI) -> Admin:
     admin = Admin(
@@ -198,6 +242,6 @@ def setup_admin(app: FastAPI) -> Admin:
         authentication_backend=AdminAuth(secret_key=SECRET_KEY),
         audit_backend=LoggingAuditBackend(),
     )
-    for view in (EventAdmin, ClubAdmin, RoomAdmin, UserAdmin, RegistrationAdmin):
+    for view in (EventAdmin, ClubAdmin, RoomAdmin, UserAdmin, RegistrationAdmin, OutboxAdmin):
         admin.add_view(view)
     return admin

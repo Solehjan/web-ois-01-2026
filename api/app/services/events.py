@@ -4,9 +4,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from pydantic import ValidationError
 
 from app.auth import can_manage, ensure_can_manage
-from app.domain_events import SeatsChanged, EventRescheduled
-from app.errors import NotFound, Conflict, Invalid
-from app.models import Event, User, Club
+from app.domain_events import EventCancelled, EventRescheduled, SeatsChanged
+from app.errors import Conflict, Invalid, NotFound
+from app.models import Club, Event, User
 from app.schemas import EventCreate
 from app.uow import UnitOfWork
 
@@ -14,18 +14,22 @@ logger = logging.getLogger("app.events")
 
 TOMSK = timezone(timedelta(hours=7))
 
+
 class EventService:
     def __init__(self, uow: UnitOfWork) -> None:
         self.uow = uow
 
     def list_published(
-            self, *, club_id: int | None, date_from: date | None, date_to: date | None, page: int, size: int
+        self, *, club_id: int | None, date_from: date | None, date_to: date | None, page: int, size: int
     ) -> tuple[list[Event], int]:
         starts_from = datetime.combine(date_from, time.min, TOMSK) if date_from else None
         starts_before = datetime.combine(date_to + timedelta(days=1), time.min, TOMSK) if date_to else None
         return self.uow.events.published_page(
-            club_id=club_id, starts_from=starts_from, starts_before=starts_before,
-            offset=(page - 1) * size, limit=size,
+            club_id=club_id,
+            starts_from=starts_from,
+            starts_before=starts_before,
+            offset=(page - 1) * size,
+            limit=size,
         )
 
     def get_visible(self, user: User | None, event_id: int) -> Event:
@@ -61,11 +65,23 @@ class EventService:
         event = Event(**data, author=user)
         self.uow.events.add(event)
         self.uow.commit()
-        logger.info("Создано мероприятие %s «%s», клуб %s", event.id, event.title, club.id,
-                    extra={"action": "event_created", "event_id": event.id, "club_id": club.id, "user_id": user.id})
+        logger.info(
+            "Создано мероприятие %s «%s», клуб %s",
+            event.id,
+            event.title,
+            club.id,
+            extra={"action": "event_created", "event_id": event.id, "club_id": club.id, "user_id": user.id},
+        )
         return self.uow.events.get_for_read(event.id)
 
-    def update(self, user: User, event_id: int, changes: dict) -> Event:
+    def update(
+        self,
+        user: User,
+        event_id: int,
+        changes: dict,
+        *,
+        extra_fields: dict | None = None,
+    ) -> Event:
         event = self._get_managed(user, event_id)
         current = {name: getattr(event, name) for name in EventCreate.model_fields}
         try:
@@ -73,14 +89,38 @@ class EventService:
         except ValidationError as exc:
             raise Invalid(exc.errors(include_url=False, include_context=False, include_input=False)) from exc
         self.check_rules(checked, event_id=event_id)
-        before = (event.starts_at, event.ends_at, event.capacity)
+        before = (event.starts_at, event.ends_at, event.capacity, event.status)
         for name, value in checked.items():
             setattr(event, name, value)
+        if extra_fields:
+            for name, value in extra_fields.items():
+                setattr(event, name, value)
         if (event.starts_at, event.ends_at) != before[:2]:
             self.uow.record(EventRescheduled(event_id, event.starts_at, event.ends_at))
-        if event.capacity != before[2]:
+        if event.capacity != before[2] or event.status != before[3]:
             self.uow.record(SeatsChanged(event_id))
         self.uow.commit()
+        return self.uow.events.get_for_read(event_id)
+
+    def cancel(self, user: User, event_id: int) -> Event:
+        event = self._get_managed(user, event_id)
+        if event.status == "cancelled":
+            raise Conflict("Мероприятие уже отменено")
+        if event.status not in ("published", "pending"):
+            raise Conflict("Отменить можно только опубликованное мероприятие или мероприятие на модерации")
+        if event.starts_at <= datetime.now(timezone.utc):
+            raise Conflict("Мероприятие уже началось — отменить его нельзя")
+        event.status = "cancelled"
+        self.uow.record(EventCancelled(event_id))
+        self.uow.record(SeatsChanged(event_id))
+        self.uow.commit()
+        logger.info(
+            "Отменено мероприятие %s «%s», пользователь %s",
+            event.id,
+            event.title,
+            user.id,
+            extra={"action": "event_cancelled", "event_id": event.id, "user_id": user.id},
+        )
         return self.uow.events.get_for_read(event_id)
 
     def delete(self, user: User, event_id: int) -> None:
@@ -94,3 +134,5 @@ class EventService:
             raise NotFound("Мероприятие не найдено")
         ensure_can_manage(user, event.club)
         return event
+    
+    

@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select, func
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload, with_expression
 
 from app.models import Club, Room, Registration, Event, User, OutboxMessage, FREE_SEATS
@@ -126,13 +126,52 @@ class OutboxRepository:
     def add(self, *, kind: str, recipient: str, subject: str, body: str) -> None:
         self.session.add(OutboxMessage(kind=kind, recipient=recipient, subject=subject, body=body))
 
-    def take_pending(self, limit: int, max_attempts: int) -> list[OutboxMessage]:
+    def take_pending(
+        self, limit: int, max_attempts: int, *, skip_locked: bool = True
+    ) -> list[OutboxMessage]:
         return list(
             self.session.scalars(
                 select(OutboxMessage)
                 .where(OutboxMessage.sent_at.is_(None), OutboxMessage.attempts < max_attempts)
                 .order_by(OutboxMessage.id)
                 .limit(limit)
-                .with_for_update(skip_locked=True)
+                .with_for_update(skip_locked=skip_locked)
             )
         )
+
+    def delete_old_sent(self, older_than: datetime) -> int:
+        result = self.session.execute(
+            delete(OutboxMessage).where(
+                OutboxMessage.sent_at.is_not(None),
+                OutboxMessage.sent_at < older_than,
+            )
+        )
+        return result.rowcount or 0
+
+    def stats(self, max_attempts: int, *, now: datetime | None = None) -> dict:
+        current = now or datetime.now(timezone.utc)
+        pending = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OutboxMessage)
+                .where(OutboxMessage.sent_at.is_(None), OutboxMessage.attempts < max_attempts)
+            )
+            or 0
+        )
+        exhausted = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OutboxMessage)
+                .where(OutboxMessage.sent_at.is_(None), OutboxMessage.attempts >= max_attempts)
+            )
+            or 0
+        )
+        oldest = self.session.scalar(
+            select(func.min(OutboxMessage.created_at)).where(OutboxMessage.sent_at.is_(None))
+        )
+        oldest_age = max(0, int((current - oldest).total_seconds())) if oldest is not None else None
+        return {
+            "pending": pending,
+            "exhausted": exhausted,
+            "oldest_undelivered_age_seconds": oldest_age,
+        }

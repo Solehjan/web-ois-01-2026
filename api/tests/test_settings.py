@@ -4,7 +4,8 @@ from pydantic import ValidationError
 from app.settings import Settings, DEV_SECRET
 
 
-def test_default_are_for_development():
+def test_default_are_for_development(monkeypatch):
+    monkeypatch.delenv("COOKIE_SECURE", raising=False)
     settings = Settings(_env_file=None)
     assert settings.environment in ("dev", "test")
     assert settings.cookie_secure is True

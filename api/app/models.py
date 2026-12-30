@@ -107,6 +107,7 @@ class Event(Base):
     status: Mapped[str] = mapped_column(server_default="pending")
     reject_reason: Mapped[str | None]
     cover_url: Mapped[str | None]
+    sold_out_notified_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     club: Mapped[Club] = relationship()

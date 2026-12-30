@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.live import hub
 from app.logs import RequestLogMiddleware, setup_logging
-from app.routers import auth, registrations, catalog, events, me, system, live
+from app.routers import admin_api, auth, catalog, events, live, me, registrations, system
 from app.admin import setup_admin
 from app.settings import settings
 from app.errors import Conflict, DomainError, Forbidden, Invalid, NotFound
@@ -29,6 +29,7 @@ TAGS = [
     {"name": "Реальное время", "description": "Потоки Server-Sent Events."},
     {"name": "Справочники", "description": "Клубы и аудитории."},
     {"name": "Служебное", "description": "Проверка, что сервис жив."},
+    {"name": "Администрирование", "description": "Служебная статистика для администраторов."},
 ]
 
 async def domain_error(requset: Request, exc: DomainError) -> JSONResponse:
@@ -52,6 +53,8 @@ app = FastAPI(
 
 app.add_middleware(RequestLogMiddleware)
 
+app.add_exception_handler(DomainError, domain_error)
+
 app.include_router(system.router)
 app.include_router(catalog.router)
 app.include_router(events.router)
@@ -59,5 +62,5 @@ app.include_router(auth.router)
 app.include_router(registrations.router)
 app.include_router(me.router)
 app.include_router(live.router)
-
+app.include_router(admin_api.router)
 setup_admin(app)
