@@ -23,6 +23,18 @@ class CatalogRepository:
     def room(self, room_id: int) -> Room | None:
         return self.session.get(Room, room_id)
 
+class UserRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_email(self, email: str) -> User | None:
+        return self.session.scalars(
+            select(User).where(func.lower(User.email) == email.strip().lower())
+        ).first()
+
+    def add(self, user: User) -> None:
+        self.session.add(user)
+
 class EventRepository:
     def __init__(self, session: Session) -> None:
         self.session = session

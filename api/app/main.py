@@ -48,6 +48,7 @@ app = FastAPI(
 )
 
 app.add_middleware(RequestLogMiddleware)
+app.add_exception_handler(DomainError, domain_error)
 
 app.include_router(system.router)
 app.include_router(catalog.router)

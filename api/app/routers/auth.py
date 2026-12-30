@@ -1,24 +1,26 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, status, HTTPException, Response, Request
-from sqlalchemy import select, func, delete
-from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from sqlalchemy import delete, func, select
 
 from app.auth import CurrentUser
-from app.schemas import ErrorResponse, UserRead, RegisterRequest, LoginRequest
-from app.db import SessionDep, violated_constraint
-from app.models import User, AuthSession
+from app.db import SessionDep
+from app.deps import AuthServiceDep
+from app.models import AuthSession, User
+from app.schemas import ErrorResponse, LoginRequest, RegisterRequest, UserRead
 from app.security import (
-    hash_password,
-    verify_password,
+    COOKIE_SECURE,
+    SESSION_COOKIE,
+    SESSION_TTL,
     new_session_token,
     token_digest,
-    SESSION_TTL, SESSION_COOKIE, COOKIE_SECURE
+    verify_password,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Вход"])
 
 UNAUTHORIZED = {401: {"model": ErrorResponse, "description": "Не выполнен вход"}}
+
 
 @router.post(
     "/register",
@@ -27,21 +29,13 @@ UNAUTHORIZED = {401: {"model": ErrorResponse, "description": "Не выполн�
     responses={409: {"model": ErrorResponse, "description": "Email уже зарегистрирован"}},
     summary="Регистрация студента",
 )
-def register(payload: RegisterRequest, session: SessionDep):
-    user = User(
+def register(payload: RegisterRequest, service: AuthServiceDep):
+    return service.register(
         email=payload.email,
         full_name=payload.full_name,
-        password_hash=hash_password(payload.password),
+        password=payload.password,
     )
-    session.add(user)
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        if violated_constraint(exc) == "users_email_key":
-            raise HTTPException(status.HTTP_409_CONFLICT, "Этот email уже зарегистрирован") from exc
-        raise
-    return user
+
 
 @router.post(
     "/login",
@@ -74,22 +68,24 @@ def login(payload: LoginRequest, response: Response, session: SessionDep):
         max_age=int(SESSION_TTL.total_seconds()),
         httponly=True,
         secure=COOKIE_SECURE,
-        samesite="lax"
+        samesite="lax",
     )
 
     return user
+
 
 @router.post(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
     responses=UNAUTHORIZED,
-    summary="Выход"
+    summary="Выход",
 )
 def logout(request: Request, response: Response, user: CurrentUser, session: SessionDep):
     token = request.cookies.get(SESSION_COOKIE, "")
     session.execute(delete(AuthSession).where(AuthSession.token_hash == token_digest(token)))
     session.commit()
     response.delete_cookie(SESSION_COOKIE, httponly=True, secure=COOKIE_SECURE, samesite="lax")
+
 
 @router.get("/me", response_model=UserRead, responses=UNAUTHORIZED, summary="Кто я")
 def me(user: CurrentUser):

@@ -1,7 +1,7 @@
 import logging
-from datetime import datetime, timezone
 
 from app.auth import ensure_can_manage
+from app.clock import Clock, utc_now
 from app.errors import Conflict, NotFound
 from app.live import notify_seats
 from app.models import Registration, User
@@ -9,9 +9,11 @@ from app.uow import UnitOfWork
 
 logger = logging.getLogger("app.registrations")
 
+
 class RegistrationService:
-    def __init__(self, uow: UnitOfWork) -> None:
+    def __init__(self, uow: UnitOfWork, now: Clock = utc_now) -> None:
         self.uow = uow
+        self.now = now
 
     def register(self, user: User, event_id: int) -> Registration:
         event = self.uow.events.get(event_id, lock=True)
@@ -20,14 +22,18 @@ class RegistrationService:
 
         if event.status != "published":
             raise Conflict("Запись открыта только на опубликованные мероприятия")
-        if event.starts_at <= datetime.now(timezone.utc):
+        if event.starts_at <= self.now():
             raise Conflict("Мероприятие уже началось")
 
         if self.uow.registrations.is_registered(event_id, user.id):
             raise Conflict("Вы уже записаны на это мероприятие")
         if self.uow.registrations.count_active(event_id) >= event.capacity:
-            logger.info("Нет мест: мероприятие %s, пользователь %s", event_id, user.id,
-                        extra={"action": "register_rejected", "event_id": event_id, "user_id": user.id})
+            logger.info(
+                "Нет мест: мероприятие %s, пользователь %s",
+                event_id,
+                user.id,
+                extra={"action": "register_rejected", "event_id": event_id, "user_id": user.id},
+            )
             raise Conflict("Свободных мест нет")
 
         registration = Registration(event_id=event_id, user_id=user.id)
@@ -35,22 +41,30 @@ class RegistrationService:
         self.uow.flush()
         notify_seats(self.uow.session, event_id)
         self.uow.commit()
-        logger.info("Запись: мероприятие %s, пользователь %s", event_id, user.id,
-                    extra={"action": "register", "event_id": event_id, "user_id": user.id})
+        logger.info(
+            "Запись: мероприятие %s, пользователь %s",
+            event_id,
+            user.id,
+            extra={"action": "register", "event_id": event_id, "user_id": user.id},
+        )
         return registration
 
     def cancel(self, user: User, event_id: int) -> None:
         registration = self.uow.registrations.find_active(event_id, user.id)
         if registration is None:
             raise NotFound("Вы не записаны на это мероприятие")
-        if registration.event.starts_at <= datetime.now(timezone.utc):
+        if registration.event.starts_at <= self.now():
             raise Conflict("Мероприятие уже началось — отменить запись нельзя")
         registration.status = "cancelled"
         self.uow.flush()
         notify_seats(self.uow.session, event_id)
         self.uow.commit()
-        logger.info("Отмена записи: мероприятие %s, пользователь %s", event_id, user.id,
-                    extra={"action": "cancel", "event_id": event_id, "user_id": user.id})
+        logger.info(
+            "Отмена записи: мероприятие %s, пользователь %s",
+            event_id,
+            user.id,
+            extra={"action": "cancel", "event_id": event_id, "user_id": user.id},
+        )
 
     def participants(self, user: User, event_id: int) -> list[dict]:
         event = self.uow.events.get(event_id)

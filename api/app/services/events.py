@@ -4,8 +4,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from pydantic import ValidationError
 
 from app.auth import can_manage, ensure_can_manage
-from app.errors import NotFound, Conflict, Invalid
-from app.models import Event, User, Club
+from app.clock import Clock, utc_now
+from app.errors import Conflict, Invalid, NotFound
+from app.models import Club, Event, User
 from app.schemas import EventCreate
 from app.uow import UnitOfWork
 
@@ -13,18 +14,23 @@ logger = logging.getLogger("app.events")
 
 TOMSK = timezone(timedelta(hours=7))
 
+
 class EventService:
-    def __init__(self, uow: UnitOfWork) -> None:
+    def __init__(self, uow: UnitOfWork, now: Clock = utc_now) -> None:
         self.uow = uow
+        self.now = now
 
     def list_published(
-            self, *, club_id: int | None, date_from: date | None, date_to: date | None, page: int, size: int
+        self, *, club_id: int | None, date_from: date | None, date_to: date | None, page: int, size: int
     ) -> tuple[list[Event], int]:
         starts_from = datetime.combine(date_from, time.min, TOMSK) if date_from else None
         starts_before = datetime.combine(date_to + timedelta(days=1), time.min, TOMSK) if date_to else None
         return self.uow.events.published_page(
-            club_id=club_id, starts_from=starts_from, starts_before=starts_before,
-            offset=(page - 1) * size, limit=size,
+            club_id=club_id,
+            starts_from=starts_from,
+            starts_before=starts_before,
+            offset=(page - 1) * size,
+            limit=size,
         )
 
     def get_visible(self, user: User | None, event_id: int) -> Event:
@@ -60,8 +66,13 @@ class EventService:
         event = Event(**data, author=user)
         self.uow.events.add(event)
         self.uow.commit()
-        logger.info("Создано мероприятие %s «%s», клуб %s", event.id, event.title, club.id,
-                    extra={"action": "event_created", "event_id": event.id, "club_id": club.id, "user_id": user.id})
+        logger.info(
+            "Создано мероприятие %s «%s», клуб %s",
+            event.id,
+            event.title,
+            club.id,
+            extra={"action": "event_created", "event_id": event.id, "club_id": club.id, "user_id": user.id},
+        )
         return self.uow.events.get_for_read(event.id)
 
     def update(self, user: User, event_id: int, changes: dict) -> Event:
@@ -81,6 +92,20 @@ class EventService:
         event = self._get_managed(user, event_id)
         self.uow.events.delete(event)
         self.uow.commit()
+
+    def moderate(self, event_id: int, new_status: str) -> Event:
+        if new_status not in ("published", "rejected"):
+            raise Conflict("Модерация допускает только статусы «опубликовано» или «отклонено»")
+        event = self.uow.events.get(event_id)
+        if event is None:
+            raise NotFound("Мероприятие не найдено")
+        if event.status != "pending":
+            raise Conflict("Модерировать можно только мероприятия на модерации")
+        if new_status == "published" and event.starts_at <= self.now():
+            raise Conflict("Нельзя опубликовать мероприятие, которое уже началось")
+        event.status = new_status
+        self.uow.commit()
+        return event
 
     def _get_managed(self, user: User, event_id: int) -> Event:
         event = self.uow.events.get(event_id)
